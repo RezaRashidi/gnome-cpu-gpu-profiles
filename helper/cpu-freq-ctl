@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Privileged helper for cpu-freq@local.extension.
+# Validates strict argument bounds before touching cpufreq, boost, RAPL, and integrated GPU sysfs.
+
+RAPL_STATE_FILE="/run/cpu-freq-ctl.rapl_defaults"
+
+read_sys() {
+  cat "$1" 2>/dev/null || true
+}
+
+write_sys() {
+  local path="$1"
+  local val="$2"
+  [ -w "$path" ] && printf '%s' "$val" > "$path"
+}
+
+clamp() {
+  local val="$1" lo="$2" hi="$3"
+  if (( val < lo )); then
+    echo "$lo"
+  elif (( val > hi )); then
+    echo "$hi"
+  else
+    echo "$val"
+  fi
+}
+
+save_rapl_defaults() {
+  [ -f "$RAPL_STATE_FILE" ] && return 0
+  local msr0 msr1 mmio0 mmio1
+  msr0=$(read_sys /sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw)
+  msr1=$(read_sys /sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw)
+  mmio0=$(read_sys /sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw)
+  mmio1=$(read_sys /sys/class/powercap/intel-rapl-mmio:0/constraint_1_power_limit_uw)
+  if [ -n "$msr0$msr1$mmio0$mmio1" ]; then
+    {
+      echo "MSR0=${msr0}"
+      echo "MSR1=${msr1}"
+      echo "MMIO0=${mmio0}"
+      echo "MMIO1=${mmio1}"
+    } > "$RAPL_STATE_FILE"
+  fi
+}
+
+restore_rapl_defaults() {
+  local msr0="" msr1="" mmio0="" mmio1=""
+  if [ -f "$RAPL_STATE_FILE" ]; then
+    while IFS='=' read -r k v; do
+      case "$k" in
+        MSR0) msr0="$v" ;;
+        MSR1) msr1="$v" ;;
+        MMIO0) mmio0="$v" ;;
+        MMIO1) mmio1="$v" ;;
+      esac
+    done < "$RAPL_STATE_FILE"
+  fi
+
+  [ -z "$msr0" ] && msr0=$(read_sys /sys/class/powercap/intel-rapl:0/constraint_0_max_power_uw)
+  [ -z "$msr1" ] && msr1=$(read_sys /sys/class/powercap/intel-rapl:0/constraint_1_max_power_uw)
+  [ -z "$mmio0" ] && mmio0=$(read_sys /sys/class/powercap/intel-rapl-mmio:0/constraint_0_max_power_uw)
+  [ -z "$mmio1" ] && mmio1=$(read_sys /sys/class/powercap/intel-rapl-mmio:0/constraint_1_max_power_uw)
+
+  if [ -d /sys/class/powercap/intel-rapl:0 ]; then
+    [ -n "$msr0" ] && write_sys /sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw "$msr0" || true
+    [ -n "$msr1" ] && write_sys /sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw "$msr1" || true
+  fi
+  if [ -d /sys/class/powercap/intel-rapl-mmio:0 ]; then
+    [ -n "$mmio0" ] && write_sys /sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw "$mmio0" || true
+    [ -n "$mmio1" ] && write_sys /sys/class/powercap/intel-rapl-mmio:0/constraint_1_power_limit_uw "$mmio1" || true
+  fi
+}
+
+apply_gpu() {
+  local req_gpu_max="$1"
+  local req_gpu_prof="$2"
+
+  for gt in /sys/class/drm/card*/device/tile*/gt*/freq*; do
+    [ -d "$gt" ] || continue
+    local rpn rpe rp0 cur_min tmax tmin
+    rpn=$(read_sys "$gt/rpn_freq")
+    rpe=$(read_sys "$gt/rpe_freq")
+    rp0=$(read_sys "$gt/rp0_freq")
+    cur_min=$(read_sys "$gt/min_freq")
+    [ -n "$rpn" ] && [ -n "$rp0" ] || continue
+
+    if (( req_gpu_max == 0 )); then
+      tmax="$rp0"
+      tmin="${rpe:-$rpn}"
+    else
+      tmax=$(clamp "$req_gpu_max" "$rpn" "$rp0")
+      if [ "$req_gpu_prof" = "power_saving" ]; then
+        tmin="$rpn"
+      else
+        tmin="${rpe:-$rpn}"
+      fi
+      (( tmin > tmax )) && tmin="$rpn"
+    fi
+
+    if [ -n "$cur_min" ] && (( tmax < cur_min )); then
+      write_sys "$gt/min_freq" "$tmin" || true
+      write_sys "$gt/max_freq" "$tmax" || true
+    else
+      write_sys "$gt/max_freq" "$tmax" || true
+      write_sys "$gt/min_freq" "$tmin" || true
+    fi
+
+    if [ -w "$gt/power_profile" ]; then
+      write_sys "$gt/power_profile" "$req_gpu_prof" || true
+    fi
+  done
+}
+
+restore_gpu() {
+  for gt in /sys/class/drm/card*/device/tile*/gt*/freq*; do
+    [ -d "$gt" ] || continue
+    local rpe rp0
+    rpe=$(read_sys "$gt/rpe_freq")
+    rp0=$(read_sys "$gt/rp0_freq")
+    [ -n "$rp0" ] && write_sys "$gt/max_freq" "$rp0" || true
+    [ -n "$rpe" ] && write_sys "$gt/min_freq" "$rpe" || true
+    [ -w "$gt/power_profile" ] && write_sys "$gt/power_profile" "base" || true
+  done
+}
+
+cmd_apply() {
+  if [ "$#" -ne 7 ]; then
+    echo "Usage: $0 apply <min_khz> <max_khz> <turbo:0|1> <epp> <rapl_w> <gpu_max_mhz> <gpu_profile>" >&2
+    exit 2
+  fi
+
+  local req_min="$1" req_max="$2" req_turbo="$3" req_epp="$4" req_rapl="$5" req_gpu_max="$6" req_gpu_prof="$7"
+
+  [[ "$req_min" =~ ^[0-9]+$ ]] && [[ "$req_max" =~ ^[0-9]+$ ]] || { echo "Invalid frequency" >&2; exit 2; }
+  [[ "$req_turbo" =~ ^[01]$ ]] || { echo "Invalid turbo flag" >&2; exit 2; }
+  [[ "$req_epp" =~ ^(default|performance|balance_performance|balance_power|power)$ ]] || { echo "Invalid EPP" >&2; exit 2; }
+  [[ "$req_rapl" =~ ^[0-9]+$ ]] || { echo "Invalid RAPL limit" >&2; exit 2; }
+  [[ "$req_gpu_max" =~ ^[0-9]+$ ]] || { echo "Invalid GPU frequency" >&2; exit 2; }
+  [[ "$req_gpu_prof" =~ ^(base|power_saving)$ ]] || { echo "Invalid GPU profile" >&2; exit 2; }
+
+  save_rapl_defaults
+
+  # Set Turbo / Boost state first so cpuinfo_max_freq reflects the active ceiling
+  if [ -e /sys/devices/system/cpu/intel_pstate/no_turbo ]; then
+    local no_turbo=1
+    [ "$req_turbo" = "1" ] && no_turbo=0
+    write_sys /sys/devices/system/cpu/intel_pstate/no_turbo "$no_turbo"
+  elif [ -e /sys/devices/system/cpu/cpufreq/boost ]; then
+    write_sys /sys/devices/system/cpu/cpufreq/boost "$req_turbo"
+  fi
+
+  if [ -e /sys/devices/system/cpu/intel_pstate/max_perf_pct ]; then
+    write_sys /sys/devices/system/cpu/intel_pstate/max_perf_pct "100"
+  fi
+
+  for policy in /sys/devices/system/cpu/cpufreq/policy*; do
+    [ -d "$policy" ] || continue
+    local cmin cmax cur_max tmin tmax
+    cmin=$(read_sys "$policy/cpuinfo_min_freq")
+    cmax=$(read_sys "$policy/cpuinfo_max_freq")
+    cur_max=$(read_sys "$policy/scaling_max_freq")
+    [ -n "$cmin" ] && [ -n "$cmax" ] || continue
+
+    tmin=$(clamp "$req_min" "$cmin" "$cmax")
+    tmax=$(clamp "$req_max" "$tmin" "$cmax")
+
+    # Lower min first if current scaling_min_freq could exceed target max
+    if [ -n "$cur_max" ] && (( tmax < cur_max )); then
+      write_sys "$policy/scaling_min_freq" "$tmin"
+      write_sys "$policy/scaling_max_freq" "$tmax"
+    else
+      write_sys "$policy/scaling_max_freq" "$tmax"
+      write_sys "$policy/scaling_min_freq" "$tmin"
+    fi
+
+    if [ -e "$policy/energy_performance_preference" ]; then
+      write_sys "$policy/energy_performance_preference" "$req_epp" || true
+    fi
+  done
+
+  if (( req_rapl > 0 )); then
+    req_rapl=$(clamp "$req_rapl" 6 120)
+    local pl1_uw pl2_w pl2_uw
+    pl1_uw=$(( req_rapl * 1000000 ))
+    pl2_w=$(( req_rapl + 5 ))
+    (( pl2_w > 130 )) && pl2_w=130
+    pl2_uw=$(( pl2_w * 1000000 ))
+
+    if [ -d /sys/class/powercap/intel-rapl:0 ]; then
+      write_sys /sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw "$pl1_uw" || true
+      write_sys /sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw "$pl2_uw" || true
+    fi
+    if [ -d /sys/class/powercap/intel-rapl-mmio:0 ]; then
+      write_sys /sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw "$pl1_uw" || true
+      write_sys /sys/class/powercap/intel-rapl-mmio:0/constraint_1_power_limit_uw "$pl2_uw" || true
+    fi
+  else
+    restore_rapl_defaults
+  fi
+
+  apply_gpu "$req_gpu_max" "$req_gpu_prof"
+}
+
+cmd_restore() {
+  restore_rapl_defaults
+  restore_gpu
+  if [ -e /sys/devices/system/cpu/intel_pstate/no_turbo ]; then
+    write_sys /sys/devices/system/cpu/intel_pstate/no_turbo "0" || true
+  elif [ -e /sys/devices/system/cpu/cpufreq/boost ]; then
+    write_sys /sys/devices/system/cpu/cpufreq/boost "1" || true
+  fi
+  if command -v tlp >/dev/null 2>&1; then
+    tlp start >/dev/null 2>&1 || true
+  fi
+}
+
+case "${1:-}" in
+  apply)
+    shift
+    cmd_apply "$@"
+    ;;
+  restore)
+    cmd_restore
+    ;;
+  *)
+    echo "Usage: $0 {apply ...|restore}" >&2
+    exit 2
+    ;;
+esac

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.cpu-freq-profiles" path="/org/gnome/shell/extensions/cpu-freq-profiles/">
+    <key name="enabled" type="b">
+      <default>false</default>
+      <summary>Enable custom CPU/GPU frequency profile override</summary>
+    </key>
+    <key name="active-profile-id" type="s">
+      <default>'silent-fan'</default>
+      <summary>Active custom profile ID</summary>
+    </key>
+    <key name="profiles" type="s">
+      <default>'[{"id":"silent-fan","name":"Silent (Low Heat)","minMhz":400,"maxMhz":1500,"turbo":false,"epp":"power","raplW":10,"gpuMaxMhz":900,"gpuProfile":"power_saving"},{"id":"cool-work","name":"Cool Balanced","minMhz":400,"maxMhz":2200,"turbo":false,"epp":"balance_power","raplW":15,"gpuMaxMhz":1200,"gpuProfile":"power_saving"},{"id":"full-boost","name":"Full Boost","minMhz":400,"maxMhz":4800,"turbo":true,"epp":"balance_performance","raplW":0,"gpuMaxMhz":0,"gpuProfile":"base"}]'</default>
+      <summary>JSON list of custom CPU and GPU frequency profiles</summary>
+    </key>
+    <key name="show-panel-label" type="b">
+      <default>false</default>
+      <summary>Show live CPU frequency, usage, RAM, temperature, and fan text in panel</summary>
+    </key>
+    <key name="show-panel-cpu-usage" type="b">
+      <default>true</default>
+      <summary>Include CPU usage percentage in the panel telemetry label</summary>
+    </key>
+    <key name="show-panel-ram" type="b">
+      <default>true</default>
+      <summary>Include system RAM usage in the panel telemetry label</summary>
+    </key>
+    <key name="panel-ram-format" type="s">
+      <default>'pct'</default>
+      <summary>Panel RAM formatting style: pct, gb, or both</summary>
+    </key>
+    <key name="show-panel-fan" type="b">
+      <default>true</default>
+      <summary>Include fan RPM in the panel label when fan sensors are available</summary>
+    </key>
+    <key name="panel-text-color" type="s">
+      <default>'#ffffff'</default>
+      <summary>Font color (hex) for the panel telemetry label</summary>
+    </key>
+    <key name="panel-font-family" type="s">
+      <default>''</default>
+      <summary>Custom font family for the panel telemetry label (empty = system default)</summary>
+    </key>
+    <key name="panel-font-size" type="i">
+      <default>12</default>
+      <summary>Font size in px for the panel telemetry label</summary>
+    </key>
+    <key name="panel-font-weight" type="s">
+      <default>'600'</default>
+      <summary>CSS font weight for the panel telemetry label</summary>
+    </key>
+    <key name="panel-fixed-width" type="b">
+      <default>true</default>
+      <summary>Reserve a fixed minimum width for the panel label to prevent taskbar shifting</summary>
+    </key>
+    <key name="panel-min-width" type="i">
+      <default>180</default>
+      <summary>Reserved minimum width in px for the panel telemetry label when fixed width is enabled</summary>
+    </key>
+    <key name="reapply-on-power" type="b">
+      <default>true</default>
+      <summary>Automatically re-apply custom profile after AC/battery change or resume</summary>
+    </key>
+  </schema>
+</schemalist>

@@ -1,0 +1,15 @@
+{
+  "name": "CPU & GPU Frequency Profiles",
+  "description": "Optimized for modern next-gen Intel (Core Ultra / hybrid P+E) and AMD Ryzen CPUs: manage custom CPU/GPU frequency caps, Turbo/Boost, EPP, dual MSR+MMIO RAPL power limits, and live panel telemetry in GNOME Quick Settings.",
+  "uuid": "cpu-freq@local.extension",
+  "settings-schema": "org.gnome.shell.extensions.cpu-freq-profiles",
+  "url": "https://github.com/RezaRashidi/gnome-cpu-gpu-profiles",
+  "version": 1,
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49"
+  ]
+}

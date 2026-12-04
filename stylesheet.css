@@ -1,0 +1,16 @@
+.cpu-freq-panel-label {
+  color: #ffffff;
+  font-feature-settings: "tnum";
+  padding-left: 4px;
+  padding-right: 2px;
+}
+
+.cpu-freq-panel-label-active {
+  letter-spacing: 0.01em;
+}
+
+.cpu-freq-stats-item {
+  font-feature-settings: "tnum";
+  font-size: 0.9em;
+  opacity: 0.9;
+}
